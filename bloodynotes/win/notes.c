@@ -383,7 +383,8 @@ static void start_index(Doc *d) {
     else d->thread = CreateThread(NULL, 0, index_lines, d, 0, NULL);
 }
 
-static int map_original(Doc *d, const wchar_t *path) {
+// `part`: keep what could be read if the file cannot be read to its end.
+static int map_original(Doc *d, const wchar_t *path, int part) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
     LARGE_INTEGER size;
@@ -405,7 +406,8 @@ static int map_original(Doc *d, const wchar_t *path) {
             got += step;
         }
         CloseHandle(f);
-        if (!bytes) return 0;
+        // Saving the part that could be read would cut off the rest of the file.
+        if (!bytes || (got < n && !part)) { free(bytes); return 0; }
         n = got;
         d->mapped = 0;
     }
@@ -454,7 +456,7 @@ static int convert(Doc *d, const wchar_t *temp) {
 
 static int load_file(Doc *d, const wchar_t *path) {
     apply_journal(path);
-    if (!map_original(d, path)) return 0;
+    if (!map_original(d, path, 0)) return 0;
     free(d->source_path);
     d->source_path = _wcsdup(path);
     stamp(d, path);
@@ -473,7 +475,7 @@ static int load_file(Doc *d, const wchar_t *path) {
         int ok = convert(d, temp);
         release(d);
         d->len = 0;
-        ok = ok && map_original(d, temp);
+        ok = ok && map_original(d, temp, 0);
         d->encoding = encoding;
         if (ok && d->mapped) { free(d->old); d->old = _wcsdup(temp); } else DeleteFileW(temp);
         if (!ok) return 0;
@@ -1206,7 +1208,7 @@ uint32_t blood_bn_apply(uint32_t h, const uint8_t *path, size_t len, uint32_t ou
     if (remap) { int encoding = d->encoding, crlf = d->crlf; release(d); d->encoding = encoding; d->crlf = crlf; }
     int ok = apply_journal(target);
     if (ours) {
-        if (remap && !map_original(d, target)) ok = 0;
+        if (remap && !map_original(d, target, 1)) ok = 0;
         else start_index(d);
     }
     if (ok) stamp(d, target);
