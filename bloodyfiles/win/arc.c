@@ -278,7 +278,10 @@ static int add(struct archive *a, const wchar_t *path, const wchar_t *name, cons
     HANDLE f = INVALID_HANDLE_VALUE;
     if (ok && !folder) {
         f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        ok = f != INVALID_HANDLE_VALUE;
+        // The size of the file that is read: for a link, `d` describes the link itself, which is 0 bytes.
+        LARGE_INTEGER real;
+        ok = f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &real);
+        if (ok) { d.nFileSizeHigh = (DWORD)real.HighPart; d.nFileSizeLow = real.LowPart; }
     }
     if (ok) {
         uint64_t size = folder ? 0 : ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
