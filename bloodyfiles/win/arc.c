@@ -430,35 +430,61 @@ uint32_t blood_bf_arc_lossy(void) { return jobs[0] ? (uint32_t)jobs[0]->lossy : 
 uint32_t blood_bf_arc_len(uint32_t slot) { return slot < 2 && jobs[slot] && jobs[slot]->state > 1 ? jobs[slot]->len : 0; }
 uint32_t blood_bf_arc_byte(uint32_t slot, uint32_t i) { return i < blood_bf_arc_len(slot) ? (uint8_t)jobs[slot]->out[i] : 0; }
 
+static char iso_letter(HANDLE disk, int tries) {
+    wchar_t device[MAX_PATH];
+    ULONG size = sizeof device;
+    if (GetVirtualDiskPhysicalPath(disk, &size, device)) return 0;
+    // \\.\CDROM1 is \Device\CdRom1; the drive letter may take a moment to appear.
+    const wchar_t *tail = wcsrchr(device, L'\\');
+    while (tail && tries-- > 0) {
+        for (wchar_t c = L'D'; c <= L'Z'; c++) {
+            wchar_t drive[3] = { c, L':', 0 }, target[MAX_PATH];
+            if (!QueryDosDeviceW(drive, target, MAX_PATH)) continue;
+            const wchar_t *name = wcsrchr(target, L'\\');
+            if (name && !_wcsicmp(name, tail)) return (char)c;
+        }
+        if (tries) Sleep(50);
+    }
+    return 0;
+}
+
+// Ejecting empties the drive, but it keeps its letter for as long as the image is held open.
+static int iso_loaded(char letter) {
+    wchar_t root[4] = { (wchar_t)letter, L':', L'\\', 0 };
+    DWORD before = 0;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, &before);
+    int yes = GetVolumeInformationW(root, NULL, 0, NULL, NULL, NULL, NULL, 0) != 0;
+    SetThreadErrorMode(before, NULL);
+    return yes;
+}
+
 uint32_t blood_bf_iso_mount(const uint8_t *path, size_t len) {
-    static struct { wchar_t *path; char letter; } done[16];
+    static struct { wchar_t *path; HANDLE disk; } done[16];
     static int count;
     wchar_t *w = wide(path, len);
     if (!w) return 0;
-    for (int k = 0; k < count; k++) if (!_wcsicmp(done[k].path, w)) { free(w); return (uint32_t)done[k].letter; }
+    for (int k = count; k-- > 0;) {
+        // The others are only looked at when their places are needed.
+        int same = !_wcsicmp(done[k].path, w);
+        if (!same && count < 16) continue;
+        char letter = iso_letter(done[k].disk, 1);
+        if (letter && iso_loaded(letter)) {
+            if (!same) continue;
+            free(w);
+            return (uint32_t)letter;
+        }
+        CloseHandle(done[k].disk);
+        free(done[k].path);
+        done[k] = done[--count];
+    }
     VIRTUAL_STORAGE_TYPE kind = { VIRTUAL_STORAGE_TYPE_DEVICE_ISO, VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT };
     HANDLE disk = NULL;
     char letter = 0;
     if (count < 16 && !OpenVirtualDisk(&kind, w, VIRTUAL_DISK_ACCESS_ATTACH_RO | VIRTUAL_DISK_ACCESS_GET_INFO, OPEN_VIRTUAL_DISK_FLAG_NONE, NULL, &disk)) {
-        wchar_t device[MAX_PATH];
-        ULONG size = sizeof device;
-        if (!AttachVirtualDisk(disk, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY, 0, NULL, NULL) && !GetVirtualDiskPhysicalPath(disk, &size, device)) {
-            // \\.\CDROM1 is \Device\CdRom1; the drive letter may take a moment to appear.
-            const wchar_t *tail = wcsrchr(device, L'\\');
-            for (int tries = 0; tail && !letter && tries < 40; tries++) {
-                for (wchar_t c = L'D'; c <= L'Z' && !letter; c++) {
-                    wchar_t drive[3] = { c, L':', 0 }, target[MAX_PATH];
-                    if (QueryDosDeviceW(drive, target, MAX_PATH)) {
-                        const wchar_t *name = wcsrchr(target, L'\\');
-                        if (name && !_wcsicmp(name, tail)) letter = (char)c;
-                    }
-                }
-                if (!letter) Sleep(50);
-            }
-        }
+        if (!AttachVirtualDisk(disk, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY, 0, NULL, NULL)) letter = iso_letter(disk, 40);
         if (!letter) CloseHandle(disk);
     }
-    if (letter) { done[count].path = w; done[count++].letter = letter; }
+    if (letter) { done[count].path = w; done[count++].disk = disk; }
     else free(w);
     return (uint32_t)letter;
 }
