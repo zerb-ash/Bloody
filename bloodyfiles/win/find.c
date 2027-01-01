@@ -383,11 +383,15 @@ static void find_names(LONG stamp, const char *needle, uint32_t most) {
 }
 
 static int holds(const wchar_t *file, const char *needle, char *line, size_t room) {
+    if (!*needle) return 0;
     HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
     static const DWORD step = 1 << 20;
     size_t n = strlen(needle);
+    unsigned char fold[256];
+    for (int i = 0; i < 256; i++) fold[i] = (unsigned char)tolower(i);
+    unsigned char head = fold[(unsigned char)needle[0]], tail = fold[(unsigned char)needle[n - 1]];
     char *buf = malloc(step + n + 1);
     size_t carry = 0;
     int first = 1, found = 0;
@@ -397,9 +401,10 @@ static int holds(const wchar_t *file, const char *needle, char *line, size_t roo
         if (first && memchr(buf, 0, all < 4096 ? all : 4096)) break;
         first = 0;
         buf[all] = 0;
-        char c = (char)tolower((unsigned char)needle[0]);
-        for (size_t i = 0; i + n <= all; i++)
-            if ((char)tolower((unsigned char)buf[i]) == c && !_strnicmp(buf + i, needle, n)) {
+        size_t count = all < n ? 0 : all - n + 1;
+        for (size_t i = 0; i < count; i++)
+            if (fold[(unsigned char)buf[i + n - 1]] == tail && fold[(unsigned char)buf[i]] == head &&
+                !_strnicmp(buf + i, needle, n)) {
                 size_t a = i, b = i + n;
                 while (a && i - a < 30 && buf[a - 1] != '\n') a--;
                 while (b < all && b - i < 70 && buf[b] != '\n' && buf[b] != '\r') b++;
