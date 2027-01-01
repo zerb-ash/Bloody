@@ -1411,6 +1411,43 @@ static int in_points(int px) {
 uint32_t blood_bn_mouse_x(void) { return mouse_seen ? (uint32_t)(in_points(mouse_x) + 1000000) : 0; }
 uint32_t blood_bn_mouse_y(void) { return mouse_seen ? (uint32_t)(in_points(mouse_y) + 1000000) : 0; }
 
+static int place_file(wchar_t *path) {
+    wchar_t data[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", data, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    _snwprintf(path, MAX_PATH - 1, L"%ls\\Bloodynotes", data);
+    path[MAX_PATH - 1] = 0;
+    CreateDirectoryW(path, NULL);
+    return wcscat_s(path, MAX_PATH, L"\\window.bin") == 0;
+}
+
+static void place_save(HWND h) {
+    wchar_t path[MAX_PATH];
+    WINDOWPLACEMENT at = { sizeof at };
+    if (!GetWindowPlacement(h, &at) || !place_file(path)) return;
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD done;
+    WriteFile(f, &at, sizeof at, &done, NULL);
+    CloseHandle(f);
+}
+
+static void place_restore(HWND h) {
+    wchar_t path[MAX_PATH];
+    WINDOWPLACEMENT at;
+    if (!place_file(path)) return;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, &at, sizeof at, &got, NULL) && got == sizeof at && at.length == sizeof at;
+    CloseHandle(f);
+    // A screen that is no longer there would leave the window out of reach.
+    if (!ok || !MonitorFromRect(&at.rcNormalPosition, MONITOR_DEFAULTTONULL)) return;
+    at.showCmd = at.showCmd == SW_SHOWMAXIMIZED || (at.showCmd == SW_SHOWMINIMIZED && (at.flags & WPF_RESTORETOMAXIMIZED))
+        ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    SetWindowPlacement(h, &at);
+}
+
 static LRESULT CALLBACK watch(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     if (m == WM_MOUSEMOVE || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
         mouse_x = (short)LOWORD(lp);
@@ -1419,6 +1456,7 @@ static LRESULT CALLBACK watch(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id,
     }
     if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && over_link(h)) { SetCursor(LoadCursorW(NULL, IDC_HAND)); return TRUE; }
     (void)id; (void)data;
+    if (m == WM_EXITSIZEMOVE || m == WM_CLOSE) place_save(h);
     if (m == WM_GETMINMAXINFO) {
         LRESULT r = DefSubclassProc(h, m, wp, lp);
         UINT scale = GetDpiForWindow(h);
@@ -1462,6 +1500,7 @@ void blood_bn_window(uint64_t host) {
     if (!h || h == window) return;
     window = h;
     SetWindowSubclass(h, watch, 1, 0);
+    place_restore(h);
     DragAcceptFiles(h, TRUE);
     SetPropW(h, MARK, (HANDLE)1);
     HICON big = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, 0);

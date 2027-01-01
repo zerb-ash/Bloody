@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include <windows.h>
+#include <stdio.h>
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -123,6 +124,54 @@ static void quick_apply(void) {
 }
 void blood_bf_quick_hotkey(uint32_t on) { quick_global = on != 0; quick_apply(); }
 
+static int place_file(wchar_t *path) {
+    wchar_t data[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", data, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    _snwprintf(path, MAX_PATH - 1, L"%ls\\Bloodyfiles", data);
+    path[MAX_PATH - 1] = 0;
+    CreateDirectoryW(path, NULL);
+    return wcscat_s(path, MAX_PATH, L"\\window.bin") == 0;
+}
+
+static void place_save(HWND h) {
+    wchar_t path[MAX_PATH];
+    WINDOWPLACEMENT at = { sizeof at };
+    if (!GetWindowPlacement(h, &at) || !place_file(path)) return;
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD done;
+    WriteFile(f, &at, sizeof at, &done, NULL);
+    CloseHandle(f);
+}
+
+static void place_restore(HWND h) {
+    wchar_t path[MAX_PATH];
+    WINDOWPLACEMENT at;
+    if (!place_file(path)) return;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, &at, sizeof at, &got, NULL) && got == sizeof at && at.length == sizeof at;
+    CloseHandle(f);
+    // A screen that is no longer there would leave the window out of reach.
+    if (!ok || !MonitorFromRect(&at.rcNormalPosition, MONITOR_DEFAULTTONULL)) return;
+    at.showCmd = at.showCmd == SW_SHOWMAXIMIZED || (at.showCmd == SW_SHOWMINIMIZED && (at.flags & WPF_RESTORETOMAXIMIZED))
+        ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    SetWindowPlacement(h, &at);
+}
+
+static void step_history(HWND h, WPARAM arrow) {
+    BYTE keys[256], held[256];
+    if (!GetKeyboardState(keys)) return;
+    memcpy(held, keys, sizeof held);
+    held[VK_MENU] |= 0x80;
+    SetKeyboardState(held);
+    SendMessageW(h, WM_SYSKEYDOWN, arrow, 1 | (1 << 29));
+    SetKeyboardState(keys);
+    SendMessageW(h, WM_SYSKEYUP, arrow, 1 | (1 << 29) | (3u << 30));
+}
+
 static LRESULT CALLBACK glass_watch(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     (void)id; (void)data;
     if (m == WM_GETMINMAXINFO) {
@@ -141,6 +190,17 @@ static LRESULT CALLBACK glass_watch(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_P
         if (m == WM_LBUTTONUP) mouse_down = 0;
     }
     if (m == WM_CAPTURECHANGED) mouse_down = 0;
+    if (m == WM_EXITSIZEMOVE || m == WM_CLOSE) place_save(h);
+    // The side buttons, and keyboards with Back and Forward keys, press Alt+Left and Alt+Right.
+    if (m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK) return TRUE;
+    if (m == WM_XBUTTONUP) { step_history(h, GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? VK_LEFT : VK_RIGHT); return TRUE; }
+    if (m == WM_APPCOMMAND) {
+        int command = GET_APPCOMMAND_LPARAM(lp);
+        if (command == APPCOMMAND_BROWSER_BACKWARD || command == APPCOMMAND_BROWSER_FORWARD) {
+            step_history(h, command == APPCOMMAND_BROWSER_BACKWARD ? VK_LEFT : VK_RIGHT);
+            return TRUE;
+        }
+    }
     if (m == WM_HOTKEY && wp == QUICK_KEY) {
         quick_asked = 1;
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
@@ -164,6 +224,7 @@ void blood_bf_drop_register(uint64_t host) {
     HWND hwnd = (HWND)blood_win_hwnd_for_host(host);
     if (!hwnd || hwnd == drop_window) return;
     SetWindowSubclass(hwnd, glass_watch, 7, 0);
+    place_restore(hwnd);
     quick_window = hwnd;
     quick_apply();
     HICON big = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, 32, 32, 0);
