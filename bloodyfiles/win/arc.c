@@ -424,6 +424,8 @@ uint32_t blood_bf_arc_start(uint32_t op, const uint8_t *a, size_t alen, const ui
     jobs[slot] = j;
     return 0;
 }
+// Ending the process halfway would leave a partial archive, or only the old one in the Recycle Bin.
+void blood_bf_arc_finish(void) { while (jobs[0] && jobs[0]->state == 1) Sleep(50); }
 uint32_t blood_bf_arc_state(uint32_t slot) { return slot < 2 && jobs[slot] ? (uint32_t)jobs[slot]->state : 0; }
 uint32_t blood_bf_arc_locked(void) { return jobs[0] ? (uint32_t)jobs[0]->locked : 0; }
 uint32_t blood_bf_arc_lossy(void) { return jobs[0] ? (uint32_t)jobs[0]->lossy : 0; }

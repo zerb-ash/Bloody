@@ -14,6 +14,7 @@ pub fn main() -> u8 {
         if state.prefs.updates == 1 { bloodyfiles.Win.update_start() }
         let code = run_window(move state)
         bloodyfiles.Win.copy_finish()
+        bloodyfiles.Win.arc_finish()
         bloodyfiles.Win.save_wait()
         code
     }

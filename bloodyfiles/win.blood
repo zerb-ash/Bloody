@@ -136,6 +136,7 @@ extern service Win {
     fn update_clean() = "blood_bf_update_clean"
     fn arc_start(op: u32, a: [u8], b: [u8]) -> u32 = "blood_bf_arc_start"
     fn arc_state(slot: u32) -> u32 = "blood_bf_arc_state"
+    fn arc_finish() = "blood_bf_arc_finish"
     fn arc_locked() -> u32 = "blood_bf_arc_locked"
     fn arc_lossy() -> u32 = "blood_bf_arc_lossy"
     fn arc_len(slot: u32) -> u32 = "blood_bf_arc_len"
