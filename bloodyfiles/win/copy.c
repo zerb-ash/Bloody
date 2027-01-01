@@ -601,5 +601,7 @@ void blood_bf_copy_finish(void) {
         MessageBoxW(NULL, L"Files are still being copied or moved.\n\nYes: stop now\nNo: finish in the background",
                     L"Bloodyfiles", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES)
         InterlockedExchange(&stop, 1);
+    // With the window gone nothing could resume a paused copy, and this would wait forever.
+    InterlockedExchange(&paused, 0);
     while (blood_bf_pending_jobs > 0) Sleep(50);
 }
