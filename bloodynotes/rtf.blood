@@ -212,6 +212,8 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
     let result_depth: u64 = 0
     let owed: u64 = 0
     let high: u64 = 0
+    // 12 points is the size of a level 6 heading here, and of plain text in most other programs.
+    let levels: u64 = if is_ours(r) { 7 } else { 6 }
     let n = r.len()
     let i: u64 = 0
     while i < n {
@@ -276,7 +278,7 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
                 else if name == "plain" { g.style = 0 }
                 else if name == "fs" {
                     if b.out.len() == line {
-                        for level in 1..7u64 {
+                        for level in 1..levels {
                             if value == size_of(level) {
                                 b.out.push(M_HEAD + (level - 1).to_u8())
                                 head = true
@@ -366,4 +368,16 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
     }
     b.close(0)
     b.out
+}
+
+test "12 point text from another program is not a heading" {
+    let other = from_rtf(std.bytes.of_str("{\\rtf1\\ansi\\pard\\f0\\fs24 one\\par two}").view_of(), false)
+    assert std.text.from_utf8_lossy(other.view_of()) == "one\ntwo"
+    let big = from_rtf(std.bytes.of_str("{\\rtf1\\ansi\\fs42 Title}").view_of(), false)
+    assert level_of(big.view_of()) == 1
+}
+
+test "a level 6 heading of ours stays one" {
+    let back = from_rtf(to_rtf(std.bytes.of_str("\u{13}Small\ntext").view_of()).view_of(), false)
+    assert std.text.from_utf8_lossy(back.view_of()) == "\u{13}Small\ntext"
 }
