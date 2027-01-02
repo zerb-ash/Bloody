@@ -172,22 +172,26 @@ fn Built.close(mut b: Built, want: u8) {
     b.open = want
 }
 
+fn add_code(mut out: Vec<u8>, code: u64) {
+    if code < 0x80 { out.push(code.to_u8()) }
+    else if code < 0x800 {
+        out.push((0xC0 + code / 64).to_u8())
+        out.push((0x80 + code % 64).to_u8())
+    } else if code < 0x10000 {
+        out.push((0xE0 + code / 4096).to_u8())
+        out.push((0x80 + code / 64 % 64).to_u8())
+        out.push((0x80 + code % 64).to_u8())
+    } else {
+        out.push((0xF0 + code / 262144).to_u8())
+        out.push((0x80 + code / 4096 % 64).to_u8())
+        out.push((0x80 + code / 64 % 64).to_u8())
+        out.push((0x80 + code % 64).to_u8())
+    }
+}
+
 fn Built.code(mut b: Built, code: u64, style: u8) {
     b.close(style)
-    if code < 0x80 { b.out.push(code.to_u8()) }
-    else if code < 0x800 {
-        b.out.push((0xC0 + code / 64).to_u8())
-        b.out.push((0x80 + code % 64).to_u8())
-    } else if code < 0x10000 {
-        b.out.push((0xE0 + code / 4096).to_u8())
-        b.out.push((0x80 + code / 64 % 64).to_u8())
-        b.out.push((0x80 + code % 64).to_u8())
-    } else {
-        b.out.push((0xF0 + code / 262144).to_u8())
-        b.out.push((0x80 + code / 4096 % 64).to_u8())
-        b.out.push((0x80 + code / 64 % 64).to_u8())
-        b.out.push((0x80 + code % 64).to_u8())
-    }
+    add_code(mut b.out, code)
 }
 
 fn hex(c: u8) -> u64 {
@@ -322,11 +326,12 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
                     let u = if negative { 65536 - value } else { value }
                     owed = 1
                     if u >= 55296 && u < 56320 { high = u }
-                    else if u >= 56320 && u < 57344 && high > 0 {
-                        b.code(65536 + (high - 55296) * 1024 + (u - 56320), g.style)
-                        high = 0
-                    } else {
-                        b.code(u, g.style)
+                    else {
+                        if u >= 56320 && u < 57344 && high > 0 {
+                            u = 65536 + (high - 55296) * 1024 + (u - 56320)
+                            high = 0
+                        }
+                        if in_url { add_code(mut url, u) } else { b.code(u, g.style) }
                     }
                 }
                 if code is .None { continue }
@@ -349,7 +354,7 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
             if owed > 0 {
                 owed -= 1
             } else if in_url {
-                if value < 0x80 { url.push(value.to_u8()) }
+                add_code(mut url, value)
             } else if !g.skip {
                 b.code(value, g.style)
             }
@@ -366,4 +371,11 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
     }
     b.close(0)
     b.out
+}
+
+test "a link keeps an address with letters outside ASCII" {
+    let text = "\u{4}site\u{5}https://example.com/școală/😀\u{6} end"
+    let rtf = to_rtf(std.bytes.of_str(text).view_of())
+    let back = from_rtf(rtf.view_of(), false)
+    assert std.text.from_utf8_lossy(back.view_of()) == text
 }
