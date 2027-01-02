@@ -154,10 +154,50 @@ pub fn is_ours(rtf: [u8]) -> bool {
     head.contains(OURS)
 }
 
+/// What the bytes 0x80 to 0x9F stand for in code page 1252. The rest are the same as in Unicode.
+const CP1252: [u64; 32] = [
+    8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143,
+    144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376
+]
+
+/// What the bytes 0x80 to 0xFF stand for in code page 1250, Central European.
+const CP1250: [u64; 128] = [
+    8364, 129, 8218, 131, 8222, 8230, 8224, 8225, 136, 8240, 352, 8249, 346, 356, 381, 377,
+    144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 152, 8482, 353, 8250, 347, 357, 382, 378,
+    160, 711, 728, 321, 164, 260, 166, 167, 168, 169, 350, 171, 172, 173, 174, 379,
+    176, 177, 731, 322, 180, 181, 182, 183, 184, 261, 351, 187, 317, 733, 318, 380,
+    340, 193, 194, 258, 196, 313, 262, 199, 268, 201, 280, 203, 282, 205, 206, 270,
+    272, 323, 327, 211, 212, 336, 214, 215, 344, 366, 218, 368, 220, 221, 354, 223,
+    341, 225, 226, 259, 228, 314, 263, 231, 269, 233, 281, 235, 283, 237, 238, 271,
+    273, 324, 328, 243, 244, 337, 246, 247, 345, 367, 250, 369, 252, 253, 355, 729
+]
+
+/// Any other code page. Its bytes are taken as Unicode.
+const OTHER_PAGE: u64 = 1
+
+fn from_page(c: u64, page: u64) -> u64 {
+    if c < 0x80 { c }
+    else if page == 1250 { CP1250[c - 0x80] }
+    else if page == 1252 && c < 0xA0 { CP1252[c - 0x80] }
+    else { c }
+}
+
+fn page_of(charset: u64) -> u64 {
+    match charset {
+        0 => 1252
+        238 => 1250
+        _ => OTHER_PAGE
+    }
+}
+
 @derive(Copy)
 struct Group {
     style: u8 = 0
     skip: bool = false
+    /// How many characters stand in for each \u, set by \uc.
+    uc: u64 = 1
+    /// The code page of the font in use, or 0 for that of the document.
+    page: u64 = 0
 }
 
 struct Built {
@@ -212,12 +252,16 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
     let result_depth: u64 = 0
     let owed: u64 = 0
     let high: u64 = 0
+    let doc_page: u64 = 1252
+    let fonts: Map<u64, u64> = Map.new()
+    let font: u64 = 0
     let n = r.len()
     let i: u64 = 0
     while i < n {
         let c = r[i]
         if c == '{' {
             stack.push(g)
+            owed = 0
             i += 1
             continue
         }
@@ -232,6 +276,7 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
             }
             if in_url && stack.len() <= url_depth { in_url = false }
             g = stack.pop() ?? Group {}
+            owed = 0
             i += 1
             continue
         }
@@ -269,11 +314,24 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
                     b.close(g.style)
                     b.out.push(M_LINK)
                 }
+                else if name == "uc" { g.uc = if given { value } else { 1 } }
+                else if name == "ansicpg" { doc_page = value }
+                else if name == "f" {
+                    font = value
+                    g.page = fonts.get(value) ?? 0
+                }
+                else if name == "fcharset" {
+                    // 1 is the default: the code page of the document.
+                    if value != 1 { let _ = fonts.insert(font, page_of(value)) }
+                }
                 else if g.skip {}
                 else if name == "b" { if !head { g.style = if off { g.style & (7 ^ BOLD) } else { g.style | BOLD } } }
                 else if name == "i" { g.style = if off { g.style & (7 ^ ITALIC) } else { g.style | ITALIC } }
                 else if name == "strike" { g.style = if off { g.style & (7 ^ STRIKE) } else { g.style | STRIKE } }
-                else if name == "plain" { g.style = 0 }
+                else if name == "plain" {
+                    g.style = 0
+                    g.page = 0
+                }
                 else if name == "fs" {
                     if b.out.len() == line {
                         for level in 1..7u64 {
@@ -320,7 +378,7 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
                 else if name == "rdblquote" { code = .Some(8221) }
                 else if name == "u" {
                     let u = if negative { 65536 - value } else { value }
-                    owed = 1
+                    owed = g.uc
                     if u >= 55296 && u < 56320 { high = u }
                     else if u >= 56320 && u < 57344 && high > 0 {
                         b.code(65536 + (high - 55296) * 1024 + (u - 56320), g.style)
@@ -335,7 +393,7 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
                 i += 2
                 continue
             } else if d == '\'' && i + 3 < n {
-                code = .Some(hex(r[i + 2]) * 16 + hex(r[i + 3]))
+                code = .Some(from_page(hex(r[i + 2]) * 16 + hex(r[i + 3]), if g.page == 0 { doc_page } else { g.page }))
                 i += 4
             } else {
                 code = .Some(d.to_u64())
@@ -366,4 +424,35 @@ pub fn from_rtf(r: [u8], crlf: bool) -> Vec<u8> {
     }
     b.close(0)
     b.out
+}
+
+fn read_text(rtf: str) -> str {
+    let out = from_rtf(std.bytes.of_str(rtf).view_of(), false)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "\\uc says how many characters stand in for a \\u" {
+    assert read_text("{\\rtf1 m\\u259?r}") == "măr"
+    assert read_text("{\\rtf1\\uc0 m\\u259 r}") == "măr"
+    assert read_text("{\\rtf1\\uc2 m\\u259 ??r}") == "măr"
+    assert read_text("{\\rtf1{\\uc0 \\u259 r}\\u259?r}") == "ărăr"
+}
+
+test "a stand-in does not reach past its group" {
+    assert read_text("{\\rtf1{\\u259}bc}") == "ăbc"
+}
+
+test "characters are read in the code page of the document" {
+    assert read_text("{\\rtf1\\ansi\\ansicpg1252 \\'93caf\\'e9\\'94 \\'80}") == "“café” €"
+    assert read_text("{\\rtf1\\ansi\\ansicpg1250 m\\'e3r \\'84x\\'94}") == "măr „x”"
+}
+
+test "a font can have a code page of its own" {
+    let fonts = "{\\fonttbl{\\f0\\fnil\\fcharset0 Calibri;}{\\f1\\fnil\\fcharset238 Calibri;}}"
+    assert read_text("{\\rtf1\\ansi\\ansicpg1252$fonts\\f0 caf\\'e9 \\f1 m\\'e3r\\f0\\'e3}") == "café mărã"
+}
+
+test "a file from TextEdit keeps its letters" {
+    let rtf = "{\\rtf1\\ansi\\ansicpg1252{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\\pard\\f0 \\uc0\\u537 coal\\u259  \\'84\\u539 ar\\u259 \\'94 \\'96 caf\\'e9}"
+    assert read_text(rtf) == "școală „țară” – café"
 }
