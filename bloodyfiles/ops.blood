@@ -226,7 +226,7 @@ fn fill_template(template: str, stem: str, number: u64) -> str {
             for _ in digits.len()..(if width > digits.len() { width } else { digits.len() }) { out.push("0") }
             out.push(digits)
             from = i
-        } else if i + 6 <= template.len() && template.byte(i) == '{' && template[i..i + 6] == "{name}" {
+        } else if template.byte(i) == '{' && template[i..template.len()].starts_with("{name}") {
             out.push(template[from..i])
             out.push(stem)
             i += 6
@@ -441,4 +441,11 @@ pub fn State.flatten_folder(mut s: State, dir: str, mut cmds: ui.Cmds<Msg>) need
     s.flattening = true
     s.note = "Flattening..."
     cmds.after(std.time.millis(100), Msg.Poll)
+}
+
+test "a template may have any letters after a brace" {
+    assert fill_template("{poță}-##", "a", 7) == "{poță}-07"
+    assert fill_template("{ș {name}", "a", 7) == "{ș a"
+    assert fill_template("{name}", "a", 7) == "a"
+    assert fill_template("{nam", "a", 7) == "{nam"
 }
