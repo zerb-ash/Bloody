@@ -164,15 +164,7 @@ pub fn compare(a: Item, b: Item, spec: SortSpec) -> Ordering {
     if spec.desc { reverse(name) } else { name }
 }
 
-pub fn matches(name: str, needle: str) -> bool {
-    if needle.len() > name.len() { return false }
-    for start in 0..=(name.len() - needle.len()) {
-        let k: u64 = 0
-        while k < needle.len() && lower(name.byte(start + k)) == lower(needle.byte(k)) { k += 1 }
-        if k == needle.len() { return true }
-    }
-    false
-}
+pub fn matches(name: str, needle: str) -> bool { name.lower().contains(needle.lower()) }
 
 pub fn format_size(n: u64) -> str {
     if n == 1 { return "1 byte" }
@@ -321,4 +313,13 @@ pub fn shown_name(name: str, dir: bool, extensions: bool) -> str {
     let e = extension(name)
     if dir || extensions || e.is_empty() || e.len() + 1 >= name.len() { return name.clone() }
     name[0..name.len() - e.len() - 1].clone()
+}
+
+test "the filter ignores case in every alphabet" {
+    assert matches("Plan.pdf", "pLAN")
+    assert matches("Școală.pdf", "școală")
+    assert matches("ÎNVELITOARE.dwg", "învel")
+    assert matches("Ärzte.txt", "är")
+    assert matches("a", "")
+    assert !matches("Scoala.pdf", "ș")
 }
